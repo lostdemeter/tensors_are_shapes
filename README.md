@@ -220,7 +220,7 @@ No GPU required. No model download needed — all evidence data is embedded from
 
 A 7-billion parameter language model is not a mysterious soup of numbers. It is a geometric object with discoverable, visualizable structure:
 
-1. **Tensors are shapes** — not all the same shape, but one of three specific types
+1. **Tensors are shapes** — not all the same shape, and we've identified three so far
 2. **Each shape does a different job** — transform, decompose, or route
 3. **The shapes are simple** — rank-1 outer products, per-dimension curves, orthogonal banks
 4. **The shapes encode on the φ-lattice** — sign × φ^level, integer arithmetic
