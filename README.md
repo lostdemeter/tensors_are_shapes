@@ -8,7 +8,7 @@
 
 ## What This Is
 
-This is a notebook of discoveries made while reverse-engineering a 7-billion parameter language model (Qwen2-7B) into pure geometric operations. We opened the black box and found that **weight matrices are not opaque blobs of numbers — they are geometric shapes**, and they come in exactly **three types**.
+This is a notebook of discoveries made while reverse-engineering a 7-billion parameter language model (Qwen2-7B) into pure geometric operations. We opened the black box and found that **weight matrices are not opaque blobs of numbers — they are geometric shapes**. So far, we've identified **three distinct types** — though this space is likely richer than what we've mapped.
 
 Every figure in this notebook is generated from real measurements of a real model. No synthetic data, no cherry-picking. Run `python explore.py` to reproduce everything.
 
@@ -20,9 +20,9 @@ We asked a simple question: *what does a weight matrix look like?*
 
 Not the numbers. The **shape**.
 
-When you compute the SVD (singular value decomposition) of the interaction matrices inside a transformer, you don't get random spectra. You get one of three radically different shapes — and each shape corresponds to a fundamentally different kind of computation.
+When you compute the SVD (singular value decomposition) of the interaction matrices inside a transformer, you don't get random spectra. You get structured shapes — and each shape corresponds to a fundamentally different kind of computation.
 
-We call them **Spectrometer**, **Selector**, and **Resonator**.
+Across multiple reverse-engineering projects, three distinct paradigms have emerged so far. We call them **Spectrometer**, **Selector**, and **Resonator**.
 
 ![The Three Shapes](figures/01_three_shapes.png)
 
@@ -183,7 +183,7 @@ These map to classical computing primitives:
 | Selector | Decoder/Demux | Classify the input |
 | Resonator | Content-Addressed Memory | Find and retrieve by match |
 
-Three shapes. Three operations. One complete vocabulary for computation.
+Three shapes identified so far. Three operations. The beginnings of a geometric vocabulary for computation.
 
 ---
 
@@ -224,7 +224,7 @@ A 7-billion parameter language model is not a mysterious soup of numbers. It is 
 2. **Each shape does a different job** — transform, decompose, or route
 3. **The shapes are simple** — rank-1 outer products, per-dimension curves, orthogonal banks
 4. **The shapes encode on the φ-lattice** — sign × φ^level, integer arithmetic
-5. **Three shapes are sufficient** — they reproduce the full transformer with no accuracy loss
+5. **Three shapes identified so far** — they cover the structures we've encountered, but the full vocabulary may be richer
 
 The intelligence is not in 7 billion numbers. It is in the **shape** those numbers form.
 

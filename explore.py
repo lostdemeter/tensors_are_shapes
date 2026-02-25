@@ -8,7 +8,8 @@ analysis of Qwen2-7B (a 7-billion parameter language model), not from
 synthetic examples.
 
 The core discovery: weight matrices ("tensors") are not opaque blobs of
-numbers. They are geometric shapes — and they come in exactly three types.
+numbers. They are geometric shapes. So far, three distinct types have
+emerged across multiple reverse-engineering projects.
 
 Run:
     python explore.py
