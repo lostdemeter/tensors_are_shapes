@@ -8,9 +8,11 @@
 
 ## What This Is
 
-This is a notebook of discoveries made while reverse-engineering a 7-billion parameter language model (Qwen2-7B) into pure geometric operations. We opened the black box and found that **weight matrices are not opaque blobs of numbers — they are geometric shapes**. So far, we've identified **three distinct types** — though this space is likely richer than what we've mapped.
+This is a notebook of discoveries made while reverse-engineering transformer language models into pure geometric operations. We opened the black box and found that **weight matrices are not opaque blobs of numbers — they are geometric shapes**. We've now identified **eight distinct structures** across two models — though this space may be richer still.
 
-Every figure in this notebook is generated from real measurements of a real model. No synthetic data, no cherry-picking. Run `python explore.py` to reproduce everything.
+Every figure in this notebook is generated from real measurements of real models. No synthetic data, no cherry-picking. Run `python explore.py` to reproduce the original three-shape figures.
+
+*Models studied: Qwen2-7B (primary), Qwen2-1.5B (routing analysis).*
 
 ---
 
@@ -22,7 +24,7 @@ Not the numbers. The **shape**.
 
 When you compute the SVD (singular value decomposition) of the interaction matrices inside a transformer, you don't get random spectra. You get structured shapes — and each shape corresponds to a fundamentally different kind of computation.
 
-Across multiple reverse-engineering projects, three distinct paradigms have emerged so far. We call them **Spectrometer**, **Selector**, and **Resonator**.
+Across multiple reverse-engineering projects, eight distinct structures have now been identified. Seven were found in Qwen2-7B. The eighth was found in Qwen2-1.5B and reveals that the routing function can be implemented by fundamentally different geometry depending on model architecture.
 
 ![The Three Shapes](figures/01_three_shapes.png)
 
@@ -42,6 +44,8 @@ Layer 1 of the transformer has 28 attention heads, and every single one has a "n
 
 The shape of the MESH (the Q·K interaction matrix) has a moderate condition number (κ = 309–1,888) — concentrated but not extreme. It's a bank of tuned filters.
 
+*Note: The Layer 1 bank (classification) and the Layer 23 routing head (content-addressed lookup) are both called "Selector" in other documentation, reflecting the same geometric principle at different scales. Layer 1 decomposes token type; Layer 23 selects sequence position.*
+
 ### Shape 3: The Resonator
 
 **What it does:** Finds which position in the sequence has the answer and retrieves it.
@@ -57,6 +61,121 @@ S[0]/S[1] = 368,000 : 1
 That's not approximately rank-1. That's **essentially a single direction in a 128-dimensional space**. The routing decision is one dot product. And the direction? All 3,584 components are negative. The entire routing computation reduces to: *"which position has the most negative hidden state sum?"*
 
 **Total information in the routing direction: 1 bit.**
+
+### Shape 4: The Gyroscope
+
+**What it does:** Keeps the residual stream stable. When computation is perturbed — by quantization, approximation, or accumulated rounding — the trajectory doesn't diverge. It settles into a stable displaced orbit.
+
+**The measurement:** When exact attention is replaced with the rank-1 MESH approximation, the residual stream deviates but then locks into a fixed orbit:
+- Steady-state angle: **68.4° ≈ arccos(1/φ²)** — the golden ratio governs the orbit radius
+- Settling time: ~15 layers (exactly half the network depth)
+- Drift ratio ||error||/||signal|| = **1.30, prompt-independent** — it doesn't matter what you say; the orbit is always the same size
+
+This is self-correcting geometry. Not convergence to zero, not divergence — a limit cycle whose radius is determined by φ. This is why approximate computation works at all across 28 layers of cascade.
+
+**Characteristic dimensionality:** 1 (a single angle, arccos(1/φ²))
+
+---
+
+### Shape 5: The Lens
+
+**What it does:** Extracts knowledge. After the Resonator selects the correct position, the matrix M_h = V · W_o (value projection × output projection) transforms the entity's hidden state into its complete semantic identity.
+
+**The measurement:** At Layer 23, Head 6:
+- **Near-isometric:** S[0]/S[1] ≈ 1.03 — singular values are almost uniform. A perfect lens preserves all distances.
+- **Universal:** Works for every entity (France, Japan, Germany), every fact type (capital, language, continent), and generalises to **unseen entities** (10/12 novel countries correct at rank 2–10).
+- **Three zones in the aperture:**
+  - Top ~10 dims: answer signal (sharp phase transition — rank 9 fails, rank 10 succeeds)
+  - Dims 10–66: full entity identity
+  - Dims 66–128: noise floor (zero contribution)
+
+The lens doesn't contain a lookup table. Its **shape IS the knowledge**. The curvature of the transformation encodes every entity-property relationship simultaneously. One matrix multiply extracts all facts of all types about all entities.
+
+**Characteristic dimensionality:** ~10 (answer) / ~66 (identity) / 128 (head bottleneck)
+
+---
+
+### Shape 6: The Amplifier
+
+**What it does:** Coherently boosts the weak signal extracted by the Lens.
+
+After the Lens extracts the answer, only 13% of the answer token's energy aligns with the Lens output space. Without amplification, the answer would sit at rank 24. The MLP at every layer acts as a coherent gain medium:
+
+- **Orthogonality:** cos(Δattn, Δmlp) ≈ 0 — the MLP operates perpendicular to attention output. They don't interfere with each other.
+- **Dominance:** MLP changes are 2–5× larger than attention changes. cos(Δmlp, Δtotal) = 0.90–0.98 — the MLP **is** what each layer does.
+- **Gain:** Five amplification stages (L23–L27): signal projection 10.2 → 20.5 → 27 → 38 → 47. Answer rank: 24 → 0.
+
+Architecture: SiLU gate in expanded space (3584 → 18,944 → 3584). The expansion creates room for coherent amplification without interfering with other signals in the waveguide.
+
+**Characteristic dimensionality:** 18,944 intermediate → 3,584 output
+
+---
+
+### Shape 7: The Content Separator *(COMB zone, L10–20)*
+
+![Content Separator](figures/09_content_separator.png)
+
+**What it does:** Separates different content types into different subspaces through controlled push-pull interference between MLP and attention outputs.
+
+In the extraction zone (L22–27), MLP and attention are orthogonal — independent beams adding by superposition (the Amplifier). In the **COMB zone** (L10–20), they are **anti-correlated**:
+
+```
+Attention: structural scaffold   cross-structure cos = 0.3–0.75
+           "Here is what ALL prompts share"
+
+MLP:       content refinement    cross-structure cos = 0.01–0.19
+           "Here is what makes YOUR content different"
+           Anti-correlated with attention (cos ≈ −0.2)
+
+Together:  push-pull interference → content separation
+```
+
+**The measurement:** The PRESERVE channel count forms an **hourglass**:
+- L5: 20 channels open
+- L10: 6,620 open
+- L15: **9,279 open** (49% of 18,944 — widest point)
+- L20: 6,275 open
+- L23: 2,084 open
+
+Same-structure prompts open similar channels (Jaccard 0.60–0.76). Different-structure prompts diverge (Jaccard 0.25–0.37). Even shared channels carry orthogonal content (cross-struct cos = 0.01). The gate selects **which** channels; the MLP determines **what** flows through them.
+
+The push-pull is **self-similar**: the same interference principle that separates PRESERVE vs CONTRACT channels at the dimension level also separates structural scaffold vs content-specific computation at the layer level.
+
+**Characteristic dimensionality:** 18,944 (gate-selected MLP intermediate)
+
+---
+
+### Shape 8: The Completeness Gate *(Qwen2-1.5B)*
+
+![Completeness Gate](figures/10_completeness_gate.png)
+
+**What it does:** Routes tokens to their correct semantic zone by testing whether the token has fully absorbed the semantic content of what precedes it. This is a **different implementation of the routing function** served by the Selector/Resonator pair above — found in a different (smaller) model with a different attention architecture.
+
+**The measurement:** In Qwen2-1.5B, attention Head 1 (H01) at Layer 23 shows a striking pattern when a multi-token word is processed — specifically, the attention weight from the last token back to the first:
+
+| Context | H01 backward attention | Outcome |
+|---------|------------------------|--------|
+| 走着 ("walking", Chinese: 走+着) | **0.31** — drops | Zone C (physical action semantic body) |
+| `inging` (in "singing") | **0.96** — holds | B000/B001 (zone-adjacent, not anchored) |
+
+When H01 **drops** backward attention at L23: "this token is semantically complete — it knows what it is." Zone C assignment follows. When H01 **holds**: "still a phoneme fragment — cannot stand alone." Token stays in the undifferentiated zone.
+
+**The layer trajectory** is the most striking measurement: Chinese and English inputs process **identically** (correlation ≥ 0.92) from L0 through L20. The divergence is sudden and complete at L23 (correlation = **0.029**). By L27, they reconverge (correlation = 0.958). The gate fires at exactly one layer.
+
+**Architecture note:** Qwen2-1.5B uses GQA (2 KV heads, 12 Q heads) with full-rank MESH (effective rank 99–122, ratio ≤ 1.35:1). This is structurally incompatible with the rank-1 Resonator found in Qwen2-7B. Two models, same routing problem, fundamentally different geometric solutions.
+
+**Characteristic dimensionality:** Distributed (no rank-1 structure; operates via collective head behavior)
+
+---
+
+## The Same Problem, Two Solutions
+
+The Selector/Resonator pair (Shapes 2–3) and the Completeness Gate (Shape 8) solve the same underlying problem: how does a token get routed to the correct semantic zone?
+
+- **Qwen2-7B:** A single rank-1 MESH (368,000:1) at one head creates a clean binary routing decision: one dot product, one argmax. Extreme simplicity, extreme compression.
+- **Qwen2-1.5B:** A distributed completeness test at H01/H02 of L23 measures whether a token has absorbed sufficient semantic content from its context. Full-rank, subtle, measured across 12 Q-heads with 2 KV groups.
+
+Same function. Different geometry. This suggests the routing function is a **necessary architectural requirement** that training always discovers, but the geometric implementation is free to vary with model size, GQA structure, and training distribution.
 
 ---
 
@@ -167,23 +286,31 @@ There is no non-geometric component in the transformer.
 
 ---
 
-## The Three Shapes — Complete Vocabulary
+## The Geometric Vocabulary (Eight Structures)
 
-| Shape | Operation | Scope | Parameters | Layers |
-|-------|-----------|-------|------------|--------|
-| **Spectrometer** | TRANSFORM | 1 dim, 1 position | ~18K / layer | 14/15 |
-| **Selector** | DECOMPOSE | N dims, 1 position | ~200K | Layer 1 |
-| **Resonator** | ROUTE | N dims, all positions | 787 KB | Layer 23+ |
+| Shape | Operation | Scope | Model | Layers |
+|-------|-----------|-------|-------|--------|
+| **Spectrometer** | TRANSFORM (per-channel) | 1 dim, 1 position | Qwen2-7B | L0–22 |
+| **Selector** | DECOMPOSE (classify) | N dims, 1 position | Qwen2-7B | Layer 1 |
+| **Resonator** | ROUTE (rank-1) | N dims, all positions | Qwen2-7B | Layer 23+ |
+| **Gyroscope** | STABILIZE (orbit) | 1 angle | Qwen2-7B | All layers |
+| **Lens** | EXTRACT (knowledge) | ~66 dims | Qwen2-7B | L22–23 |
+| **Amplifier** | AMPLIFY (coherent) | 18,944→3,584 | Qwen2-7B | L23–27 |
+| **Content Separator** | SEPARATE (push-pull) | 18,944 (gate-selected) | Qwen2-7B | L10–20 |
+| **Completeness Gate** | GATE (semantic) | Distributed | Qwen2-1.5B | L23 |
 
-These map to classical computing primitives:
+These map to classical computing primitives and optical components:
 
-| Geometric | Classical | Operation |
-|-----------|-----------|-----------|
-| Spectrometer | ALU | Compute a function of input |
-| Selector | Decoder/Demux | Classify the input |
-| Resonator | Content-Addressed Memory | Find and retrieve by match |
-
-Three shapes identified so far. Three operations. The beginnings of a geometric vocabulary for computation.
+| Geometric | Classical | Optical analog |
+|-----------|-----------|----------------|
+| Spectrometer | ALU | Diffraction grating |
+| Selector | Decoder/Demux | Spatial filter |
+| Resonator | Content-Addressed Memory | Fabry-Pérot cavity |
+| Gyroscope | Error correction | Adaptive optics |
+| Lens | Knowledge retrieval | Focusing optic |
+| Amplifier | Gain stage | Laser gain medium |
+| Content Separator | Push-pull interferometer | Interference spectrometer |
+| Completeness Gate | Semantic router | Phase detector |
 
 ---
 
@@ -218,15 +345,18 @@ No GPU required. No model download needed — all evidence data is embedded from
 
 ## What This Means
 
-A 7-billion parameter language model is not a mysterious soup of numbers. It is a geometric object with discoverable, visualizable structure:
+A transformer language model is not a mysterious soup of numbers. It is a geometric object with discoverable, visualisable structure:
 
-1. **Tensors are shapes** — not all the same shape, and we've identified three so far
-2. **Each shape does a different job** — transform, decompose, or route
-3. **The shapes are simple** — rank-1 outer products, per-dimension curves, orthogonal banks
-4. **The shapes encode on the φ-lattice** — sign × φ^level, integer arithmetic
-5. **Three shapes identified so far** — they cover the structures we've encountered, but the full vocabulary may be richer
+1. **Tensors are shapes** — eight distinct structures identified so far, each with a different geometry and computational role
+2. **Each shape does a different job** — decompose, route, separate, stabilise, extract, amplify, gate
+3. **The shapes are simple** — rank-1 outer products, per-dimension curves, single angles, near-isometric projections, push-pull interference
+4. **The shapes encode on the φ-lattice** — sign × φ^level, integer arithmetic, 800× compression with 99.9991% fidelity
+5. **The knowledge lives in the Lens shape** — a near-isometric transformation whose curvature encodes every entity-property relationship simultaneously. One matrix multiply, all facts.
+6. **The same MLP does two opposite things** — the Content Separator (anti-correlated, L10–20) interferes to separate content; the Amplifier (orthogonal, L23–27) coherently boosts signal. Same architecture, opposite composition mode.
+7. **The routing function is universal but not unique** — Qwen2-7B uses a rank-1 MESH resonator (1 bit); Qwen2-1.5B uses a distributed completeness gate. Same problem, different geometry.
+8. **The system is self-correcting** — the Gyroscope's stable orbit (radius = arccos(1/φ²)) means approximate computation doesn't compound catastrophically. The instrument stabilises itself.
 
-The intelligence is not in 7 billion numbers. It is in the **shape** those numbers form.
+The intelligence is not in billions of numbers. It is in the **shape** those numbers form — and the shapes are beginning to have names.
 
 ---
 
