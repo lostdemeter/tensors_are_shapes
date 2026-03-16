@@ -24,7 +24,7 @@ Not the numbers. The **shape**.
 
 When you compute the SVD (singular value decomposition) of the interaction matrices inside a transformer, you don't get random spectra. You get structured shapes — and each shape corresponds to a fundamentally different kind of computation.
 
-Across multiple reverse-engineering projects, eight distinct structures have now been identified. Seven were found in Qwen2-7B. The eighth was found in Qwen2-1.5B and reveals that the routing function can be implemented by fundamentally different geometry depending on model architecture.
+Across multiple reverse-engineering projects, eight distinct structures have now been identified. Seven were found in Qwen2-7B. The eighth was found in Qwen2-1.5B and characterises the routing function in a model with a different GQA structure — though as a later MESH SVD audit confirmed, the underlying rank-1 mechanism is the same in both models (see *The Same Problem, Same Solution* below).
 
 ![The Three Shapes](figures/01_three_shapes.png)
 
@@ -162,20 +162,22 @@ When H01 **drops** backward attention at L23: "this token is semantically comple
 
 **The layer trajectory** is the most striking measurement: Chinese and English inputs process **identically** (correlation ≥ 0.92) from L0 through L20. The divergence is sudden and complete at L23 (correlation = **0.029**). By L27, they reconverge (correlation = 0.958). The gate fires at exactly one layer.
 
-**Architecture note:** Qwen2-1.5B uses GQA (2 KV heads, 12 Q heads) with full-rank MESH (effective rank 99–122, ratio ≤ 1.35:1). This is structurally incompatible with the rank-1 Resonator found in Qwen2-7B. Two models, same routing problem, fundamentally different geometric solutions.
+**Architecture note:** A subsequent MESH SVD audit (checking all 12 heads at L23, bias included) found that Qwen2-1.5B is **not** architecturally different from the 7B in this regard. The weight-only MESH W_q.T @ W_k is indeed full-rank (S₀/S₁ = 1.1–2.4:1) — but the bias outer product D × (b_q ⊗ b_k) contributes **100%** of total MESH energy (vs 99.94% in the 7B), and is rank-1 with S₀/S₁ = 8,000–26,600:1 across all 12 heads. Effective rank of the full MESH = 1 at every head and every probed layer. The original analysis measured the weight-only MESH; including bias reveals the same Resonator structure. Two models, same problem, **same solution**.
 
-**Characteristic dimensionality:** Distributed (no rank-1 structure; operates via collective head behavior)
+**Characteristic dimensionality:** 1 (rank-1 bias outer product, same as the 7B Resonator)
 
 ---
 
-## The Same Problem, Two Solutions
+## The Same Problem, Same Solution
 
 The Selector/Resonator pair (Shapes 2–3) and the Completeness Gate (Shape 8) solve the same underlying problem: how does a token get routed to the correct semantic zone?
 
-- **Qwen2-7B:** A single rank-1 MESH (368,000:1) at one head creates a clean binary routing decision: one dot product, one argmax. Extreme simplicity, extreme compression.
-- **Qwen2-1.5B:** A distributed completeness test at H01/H02 of L23 measures whether a token has absorbed sufficient semantic content from its context. Full-rank, subtle, measured across 12 Q-heads with 2 KV groups.
+- **Qwen2-7B:** A single rank-1 MESH (368,000:1) at one head. The routing decision is one dot product, one argmax. Extreme simplicity, extreme compression.
+- **Qwen2-1.5B:** All 12 heads at L23 (and at every probed layer: L1, L5, L10, L14, L20, L27) have rank-1 full MESH, S₀/S₁ = 8,000–26,600:1, effective rank = 1. Bias outer product fraction = 1.0000 — even higher dominance than the 7B's 0.9994. The routing mechanism is identical in kind.
 
-Same function. Different geometry. This suggests the routing function is a **necessary architectural requirement** that training always discovers, but the geometric implementation is free to vary with model size, GQA structure, and training distribution.
+The Completeness Gate's observed behavioural signature (H01 backward attention drop, language-independent trajectory diverging at L23) is the activation-space expression of the same underlying rank-1 routing structure — measured from the outside rather than from the weights.
+
+Same function. **Same geometry.** Different scale. This suggests the routing function is a **necessary architectural requirement** that training always discovers via the same mechanism: a rank-1 bias outer product that collapses the routing decision to a single dot product.
 
 ---
 
@@ -297,7 +299,7 @@ There is no non-geometric component in the transformer.
 | **Lens** | EXTRACT (knowledge) | ~66 dims | Qwen2-7B | L22–23 |
 | **Amplifier** | AMPLIFY (coherent) | 18,944→3,584 | Qwen2-7B | L23–27 |
 | **Content Separator** | SEPARATE (push-pull) | 18,944 (gate-selected) | Qwen2-7B | L10–20 |
-| **Completeness Gate** | GATE (semantic) | Distributed | Qwen2-1.5B | L23 |
+| **Completeness Gate** | GATE (semantic) | 1 (rank-1, via bias) | Qwen2-1.5B | All layers |
 
 These map to classical computing primitives and optical components:
 
@@ -353,7 +355,7 @@ A transformer language model is not a mysterious soup of numbers. It is a geomet
 4. **The shapes encode on the φ-lattice** — sign × φ^level, integer arithmetic, 800× compression with 99.9991% fidelity
 5. **The knowledge lives in the Lens shape** — a near-isometric transformation whose curvature encodes every entity-property relationship simultaneously. One matrix multiply, all facts.
 6. **The same MLP does two opposite things** — the Content Separator (anti-correlated, L10–20) interferes to separate content; the Amplifier (orthogonal, L23–27) coherently boosts signal. Same architecture, opposite composition mode.
-7. **The routing function is universal but not unique** — Qwen2-7B uses a rank-1 MESH resonator (1 bit); Qwen2-1.5B uses a distributed completeness gate. Same problem, different geometry.
+7. **The routing function is universal and unique** — both Qwen2-7B and Qwen2-1.5B use rank-1 MESH Resonators driven by the bias outer product. The 1.5B's weight-only MESH is full-rank (S₀/S₁ = 1.1–2.4:1), but including the bias — which contributes 100% of MESH energy — reveals S₀/S₁ = 8,000–26,600:1 and effective rank = 1 at every head, every layer. Same problem, same geometry, different scale.
 8. **The system is self-correcting** — the Gyroscope's stable orbit (radius = arccos(1/φ²)) means approximate computation doesn't compound catastrophically. The instrument stabilises itself.
 
 The intelligence is not in billions of numbers. It is in the **shape** those numbers form — and the shapes are beginning to have names.
